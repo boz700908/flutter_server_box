@@ -10,7 +10,7 @@
   import { health } from '../../../lib/health.svelte'
   import { historyEvery } from '../../../lib/historyPace'
   import { displayName, servers } from '../../../lib/servers.svelte'
-  import { DATE_TIME, fmtBytes, fmtBytesPerSec, fmtDate, fmtPercent } from '../../../lib/format'
+  import { DATE_TIME, fmtBytes, fmtBytesPerSec, fmtDate, fmtPercent, parseTimestamp } from '../../../lib/format'
   import { LL } from '../../../i18n/i18n-svelte'
   import { Poller } from '../../../lib/poller.svelte'
   import { moveAmongVisible } from '../../../lib/cardOrder'
@@ -210,9 +210,12 @@
     { label: $LL.up(), color: 'var(--hue-blue)', values: history.map((p) => p.net_tx_speed) },
   ])
   const xLabels = $derived.by((): [string, string, string] => {
-    const fmt = (t: string | undefined) =>
-      t ? fmtDate(new Date(t), rangeMinutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }) : ''
-    return [fmt(historyLabels[0]), fmt(historyLabels[Math.floor(historyLabels.length / 2)]), fmt(historyLabels.at(-1))]
+    if (historyLabels.length === 0) return ['', '', '']
+    const fmt = (t: number) => fmtDate(t, rangeMinutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' })
+    const first = parseTimestamp(historyLabels[0]).getTime()
+    const last = parseTimestamp(historyLabels[historyLabels.length - 1]).getTime()
+    if (!Number.isFinite(first) || !Number.isFinite(last)) return ['', '', '']
+    return [fmt(first), fmt((first + last) / 2), fmt(last)]
   })
 
   /// Whether the `serverbox.process` plugin app is installed on this server.

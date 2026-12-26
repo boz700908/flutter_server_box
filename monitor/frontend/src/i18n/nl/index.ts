@@ -1853,6 +1853,7 @@ const nl = {
 	weekdaySat: 'zaterdag',
 	weekdaySun: 'zondag',
 	agentUnreachable: 'De Monitor is niet bereikbaar.',
+	changedElsewhere: 'Dit is na het laden gewijzigd in een ander venster of op een ander apparaat. Vernieuw om het te zien en breng uw wijzigingen opnieuw aan.',
 	agentAnswered: 'De Monitor antwoordde {status}.',
 	agentSessionExpired: 'Sessie verlopen. Meld je opnieuw aan.',
 	agentHttpsRequired: 'Voor externe Monitors is HTTPS vereist; HTTP is alleen toegestaan op loopback.',

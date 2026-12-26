@@ -7,7 +7,9 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/ai/adhoc_ssh.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/global_agent_tools.dart';
 import 'package:server_box/data/provider/app_container.dart';
@@ -105,6 +107,66 @@ abstract final class AgentTools {
     };
   }
 
+  /// Strips C0/C1 control characters and Unicode BiDi overrides from
+  /// model-supplied or stored labels before displaying them in approval cards.
+  static String sanitizeDisplayLabel(String raw) => raw
+      .replaceAll(
+        RegExp(r'[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+'),
+        ' ',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// Human-readable server name for [id], disambiguated with its id when
+  /// multiple configured servers share the same display name.
+  static String serverDisplayName(String id) {
+    if (id == LocalDevice.id) return l10n.agentThisDevice;
+    final servers = AppContainer.maybeContainer?.read(serversProvider).servers;
+    final label = sanitizeDisplayLabel(_serverName(servers, id));
+    return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
+  }
+
+  /// The machine [command] is for, as the user knows it. What the model sent
+  /// is an id, right or wrong, and says nothing to them. Null for a call that
+  /// names none.
+  static String? targetOf(AgentCommand command) {
+    final container = AppContainer.maybeContainer;
+    final action = command.argumentString('action');
+    final useSession = switch (command.kind) {
+      AgentToolKind.serverbox => action == 'add_server',
+      AgentToolKind.sshDisconnect => true,
+      AgentToolKind.sshConnect => false,
+      _ => true,
+    };
+    final useServer = switch (command.kind) {
+      AgentToolKind.serverbox => switch (action) {
+        'get_status' || 'connect' || 'refresh' || 'disconnect' || 'open_server' => true,
+        _ => false,
+      },
+      AgentToolKind.sshDisconnect || AgentToolKind.sshConnect => false,
+      _ => true,
+    };
+    final target = <String>[
+      if (useSession)
+        if (command.sessionId case final id?) () {
+          final raw = container?.read(adHocSshSessionsProvider)[id]?.label;
+          final label = raw == null ? '' : sanitizeDisplayLabel(raw);
+          return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
+        }(),
+      if (useServer)
+        if (command.serverId case final id?) serverDisplayName(id),
+    ].where((s) => s.isNotEmpty).toList();
+    return target.isEmpty ? null : target.join(' · ');
+  }
+
+  /// With its id where another has the same name, or there is none with it.
+  static String _serverName(Map<String, Spi>? servers, String id) {
+    final name = servers?[id]?.name;
+    if (name == null) return id;
+    final shared = servers!.values.where((spi) => spi.name == name).length > 1;
+    return shared ? '$name ($id)' : name;
+  }
+
   /// Ends the call when the user stops the reply, not when [run] does: a
   /// command the server will not let go of would otherwise hold the reply
   /// until it finishes on its own or times out. [run] winds down behind it,
@@ -174,7 +236,10 @@ abstract base class ServerAgentTool extends ToolFunc {
       AgentTools.commandFor(kind, args);
 
   @override
-  String summary(Map<String, Object?> args) => commandOf(args).displayValue;
+  String summary(Map<String, Object?> args) {
+    final command = commandOf(args);
+    return [?AgentTools.targetOf(command), command.displayValue].join(' · ');
+  }
 
   @override
   LlmEffect effect(Map<String, Object?> args) => commandOf(args).claimedEffect;
@@ -184,7 +249,13 @@ abstract base class ServerAgentTool extends ToolFunc {
     BuildContext context,
     Map<String, Object?> args,
     String chatId,
-  ) => AgentToolPreview(command: commandOf(args));
+  ) {
+    final command = commandOf(args);
+    return AgentToolPreview(
+      command: command,
+      target: AgentTools.targetOf(command),
+    );
+  }
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) {

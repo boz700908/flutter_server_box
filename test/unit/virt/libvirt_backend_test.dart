@@ -1480,6 +1480,26 @@ void main() {
       expect(out.volumeKept, isTrue);
     });
 
+    test('a base image is not attached: what is made on it is in another listing',
+        () async {
+      final (:virt, :exec) = backend((_) => fail('no change'));
+      final hw = await virt.hardware(guest);
+      const pool = VirtStoragePool(id: 'images', name: 'images', type: 'dir');
+      final e = await _err(
+        virt.changeHardware(
+          guest,
+          hw,
+          const VirtHwAttachVolume(
+            storage: pool,
+            volume: VirtVolume(id: 'cirros.img', name: 'cirros.img'),
+          ),
+        ),
+      );
+      expect(e.type, VirtErrType.unsupported);
+      expect(e.message, l10n.virtVolInUse);
+      expect(exec.calls.any((c) => c.script.contains('attach-disk')), isFalse);
+    });
+
     test('a volume another guest has is not deleted with the disk', () async {
       // cirros-run's vda, as this guest's too.
       String shared(String name) =>

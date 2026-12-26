@@ -113,6 +113,15 @@ const MACHINE_TIMEOUT_MS = 120_000
 /// for an upload). This only has to outlast that.
 const TASK_TIMEOUT_MS = 660_000
 
+/// How long the agent holds a change to a guest that is still running before it
+/// says so (`api::operations`), in seconds: under what a proxy gives an answer.
+const HELD_S = 50
+
+/// How often a change is asked about again after the agent could not be
+/// reached: it goes on meanwhile.
+const LOST_LIMIT = 20
+const LOST_WAIT_MS = 3_000
+
 export class ApiError extends Error {
   /// HTTP status, when the request got far enough to have one. Absent for a
   /// failure to reach the agent at all — a distinction callers that retry
@@ -251,12 +260,60 @@ export async function requestFor<T>(
 ): Promise<T> {
   // JSON unless the caller says what it sends.
   const headers = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) }
-  const res = await fetchFor(entry, path, { ...init, headers }, requestSignal(signal, timeoutMs))
+  // A disk is copied in a disk's time. An agent that does not know `wait`
+  // answers when it is done.
+  const follows = timeoutMs > TIMEOUT_MS && path.startsWith('/virt/')
+  const target = follows ? `${path}${path.includes('?') ? '&' : '?'}wait=${HELD_S}` : path
+  let res = await fetchFor(entry, target, { ...init, headers }, requestSignal(signal, timeoutMs))
+  if (follows && res.status === 202) res = await operationAnswer(entry, res, signal)
   if (!res.ok) throw await errorFrom(res)
   // `204 No Content` (a password changed, an account deleted) has no body to
   // parse.
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new ApiError('Request aborted', undefined, 'aborted'))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new ApiError('Request aborted', undefined, 'aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/// The answer of a change still running when its request was answered
+/// ([first]), once it is there.
+async function operationAnswer(entry: ServerEntry | undefined, first: Response, signal?: AbortSignal): Promise<Response> {
+  const { operation } = (await first.json()) as { operation: string }
+  const path = `/operations/${encodeURIComponent(operation)}?wait=${HELD_S}`
+  for (let lost = 0; ; ) {
+    let waitMs = LOST_WAIT_MS
+    try {
+      const res = await fetchFor(entry, path, {}, requestSignal(signal, MACHINE_TIMEOUT_MS))
+      // From a proxy whose agent is away, or transient throttling: retry with backoff.
+      if ([429, 502, 503, 504].includes(res.status) && lost < LOST_LIMIT) {
+        lost++
+        const retryAfter = Number(res.headers.get('retry-after'))
+        if (res.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+          waitMs = Math.min(retryAfter * 1000, 30_000)
+        }
+      } else if (res.status !== 202) return res
+      else {
+        lost = 0
+        continue
+      }
+    } catch (e) {
+      if (signal?.aborted || !(e instanceof ApiError && e.code === 'unreachable') || ++lost > LOST_LIMIT) throw e
+    }
+    await abortableSleep(waitMs, signal)
+  }
 }
 
 /// A request that carries bytes rather than JSON.
@@ -816,9 +873,10 @@ export const api = {
       undefined,
       TASK_TIMEOUT_MS,
     ),
-  /// Over the guest itself (stopped) without `vmid`, else as a new guest.
+  /// `over` the guest itself (stopped), or as the new guest `vmid`. One of the
+  /// two always: an agent older than `over` takes neither for the first.
   /// Returns once the host has finished it.
-  virtRestoreBackup: (guest: string, backup: string, target: { vmid?: number; storage?: string } = {}) =>
+  virtRestoreBackup: (guest: string, backup: string, target: ({ over: true } | { vmid: number }) & { storage?: string }) =>
     request<{ error: VirtError | null }>(
       '/virt/backup/restore',
       { method: 'POST', body: JSON.stringify({ guest, backup, ...target }) },

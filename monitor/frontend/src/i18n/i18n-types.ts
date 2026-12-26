@@ -753,10 +753,6 @@ type RootTranslation = {
 	 */
 	serverSettings: string
 	/**
-	 * U​n​l​i​m​i​t​e​d
-	 */
-	unlimited: string
-	/**
 	 * U​s​e​d
 	 */
 	used: string
@@ -2387,6 +2383,10 @@ type RootTranslation = {
 	 * @param {unknown} name
 	 */
 	virtPoolDeleteConfirm: RequiredParams<'name'>
+	/**
+	 * T​h​i​s​ ​a​p​p​l​i​e​s​ ​t​o​ ​e​v​e​r​y​ ​n​o​d​e​ ​o​f​ ​t​h​e​ ​c​l​u​s​t​e​r​ ​t​h​a​t​ ​h​a​s​ ​t​h​i​s​ ​s​t​o​r​a​g​e​.
+	 */
+	virtPoolClusterWide: string
 	/**
 	 * A​l​s​o​ ​d​e​l​e​t​e​ ​i​t​s​ ​d​i​r​e​c​t​o​r​y​ ​(​o​n​l​y​ ​i​f​ ​e​m​p​t​y​)
 	 */
@@ -9059,10 +9059,6 @@ export type TranslationFunctions = {
 	 */
 	serverSettings: () => LocalizedString
 	/**
-	 * Unlimited
-	 */
-	unlimited: () => LocalizedString
-	/**
 	 * Used
 	 */
 	used: () => LocalizedString
@@ -10653,6 +10649,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Remove {name}? Its volumes will remain in place.
 	 */
 	virtPoolDeleteConfirm: (arg: { name: unknown }) => LocalizedString
+	/**
+	 * This applies to every node of the cluster that has this storage.
+	 */
+	virtPoolClusterWide: () => LocalizedString
 	/**
 	 * Also delete its directory (only if empty)
 	 */

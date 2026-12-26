@@ -299,6 +299,25 @@ async fn a_long_window_does_not_cost_memory() {
         line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() / 1024
     }
 
+    // What is measured is the whole process, and `cargo test` runs the others
+    // of this file in it at the same time (under `cargo nextest`, each test
+    // already runs in its own process).
+    const ALONE: &str = "SBM_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() && std::env::var_os("NEXTEST").is_none() {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_long_window_does_not_cost_memory"])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr),
+        );
+        return;
+    }
+
     let state = state_with_samples_every(7 * 24 * 3600, 600).await;
     // 20 interfaces, a stretch a minute for a week.
     sqlx::query(
